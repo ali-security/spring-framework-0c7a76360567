@@ -20,6 +20,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -252,6 +253,43 @@ public class EvaluationTests extends AbstractExpressionTests {
 		// Parsing a constant inline map must not eagerly materialize it.
 		Expression expr = parser.parseExpression(sb.toString());
 		assertMaxOperationsExceeded(expr, SpelParserConfiguration.DEFAULT_MAX_OPERATIONS);
+	}
+
+	@Test
+	public void maxOperationsLimitsSelectionOverNonMatchingElementsByDefault() {
+		List<Integer> numbers = new ArrayList<Integer>();
+		Map<Integer, Integer> numbersMap = new LinkedHashMap<Integer, Integer>();
+		for (int i = 0; i < 2 * SpelParserConfiguration.DEFAULT_MAX_OPERATIONS; i++) {
+			numbers.add(i);
+			numbersMap.put(i, i);
+		}
+		EvaluationContext context = new StandardEvaluationContext();
+		for (String expression : new String[] {"#root.?[false]", "#root.^[false]", "#root.$[false]"}) {
+			Expression expr = new SpelExpressionParser().parseExpression(expression);
+			for (Object rootObject : new Object[] {numbers, numbers.toArray(new Integer[0]), numbersMap}) {
+				try {
+					expr.getValue(context, rootObject);
+					fail("Should have failed with " + SpelMessage.MAX_OPERATIONS_EXCEEDED + " for expression '" +
+							expression + "'");
+				}
+				catch (SpelEvaluationException ex) {
+					assertEquals(SpelMessage.MAX_OPERATIONS_EXCEEDED, ex.getMessageCode());
+					assertArrayEquals("inserts",
+							new Object[] {SpelParserConfiguration.DEFAULT_MAX_OPERATIONS}, ex.getInserts());
+				}
+			}
+		}
+	}
+
+	/**
+	 * The inline list tracks 3 operations (1 for the list and 1 for each element),
+	 * and the between operator tracks 1 operation for each comparison.
+	 */
+	@Test
+	public void betweenOperatorTracksEachComparison() {
+		assertMaxOperations("#root between {1, 10}", 0, 4);
+		assertMaxOperations("#root between {1, 10}", 5, 5);
+		assertMaxOperations("#root between {1, 10}", 11, 5);
 	}
 
 	private static void assertMaxOperationsExceeded(Expression expression, int maxOperations) {
